@@ -29,7 +29,7 @@ from Crypto.Util.Padding import unpad
 from Crypto.PublicKey import RSA
 
 try:
-    from com.github.tvbox.osc.util import LOG
+    from com.github.catvod.utils import LOG
     from bh.box.plugin.pyspider import Proxy
 
     _ENV = 'T3'

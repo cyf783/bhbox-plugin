@@ -6,8 +6,8 @@
   "spider": "py",
   "mainClass": "bh.box.plugin.pyspider.PySpiderPlugin",
   "downloadUrl": "https://h-box-release.netlify.app/release/plugins/pyspider.apk",
-  "version": 110,
-  "versionName": "1.1.0",
+  "version": 111,
+  "versionName": "1.1.1",
   "minSdk": 21,
   "minAppVersion": 383
 }

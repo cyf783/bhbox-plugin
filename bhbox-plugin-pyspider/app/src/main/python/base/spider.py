@@ -10,7 +10,7 @@ from importlib.machinery import SourceFileLoader
 from bh.box.plugin.pyspider import Proxy
 
 try:
-    from com.github.tvbox.osc.util import LOG
+    from com.github.catvod.utils import LOG
     _log = LOG.e
 except ImportError:
     _log = print

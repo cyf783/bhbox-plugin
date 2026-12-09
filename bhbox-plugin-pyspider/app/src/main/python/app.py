@@ -1,23 +1,39 @@
-import os
-import requests
-from urllib.parse import quote
-from importlib.machinery import SourceFileLoader
+"""Java 桥接层：Spider.java 经 callAttr 调用的全部入口。"""
 import json
+import os
+import sys
+
+import requests
+from urllib.parse import quote, urlsplit
+
+from runtime import Runtime
+
+# SSL CA 由 Chaquopy 官方链路接管：java.android.initialize 的 initialize_ssl
+# 懒触发会在首次 import ssl 时重写 SSLContext.set_default_verify_paths，
+# 加载 files/chaquopy/cacert.pem，无需 Python 层兜底。
+# stderr 已由官方 stream.initialize 转发到 logcat，Python 侧 print/logging 即可见。
 
 
 def spider(cache, api):
-    name = os.path.basename(api)
-    path = cache + '/' + name
-    download(path, api)
-    name = name.split('.')[0]
-    return SourceFileLoader(name, path).load_module().Spider()
+    sys.stderr.write('pyspider: load %s\n' % api)
+    if api.startswith('file://'):
+        parsed = urlsplit(api)
+        api = ('//' + parsed.netloc + parsed.path) if parsed.netloc else parsed.path
+        runtime = Runtime(cache, api)
+    else:
+        path = cache + '/' + os.path.basename(urlsplit(api).path)
+        download(path, api)
+        runtime = Runtime(cache, path)
+    runtime.prepare()
+    spider_obj = runtime.spider()
+    sys.stderr.write('pyspider: loaded %s entry=%s\n' % (api, runtime.entry))
+    return spider_obj
 
 
 def download(path, api):
     if api.startswith('http'):
         r = redirect(api)
         if r.status_code == 200:
-            # writeFile(name, redirect(api).content)
             writeFile(path, r.content)
             return True
         else:
@@ -40,75 +56,15 @@ def redirect(url):
         return rsp
 
 
-def createFile(file_path):
-    if os.path.exists(file_path) is False:
-        os.makedirs(file_path)
-
-
-def downloadPlugin(basePath, url):
-    name = url.split('/')[-1].split('.')[0]
-    pyName = ''
-    loadOk = True
-    if url.startswith('file://'):
-        pyName = url.replace('file://', '')
-    else:
-        pyName = basePath
-        loadOk = download(pyName, url)
-    if loadOk:
-        sPath = gParam['SpiderPath']
-        sPath[name] = pyName
-    # sParam = gParam['SpiderParam']
-    # paramList = parse.parse_qs(parse.urlparse(url).query).get('extend')
-    # if paramList == None:
-    #     paramList = ['']
-    # sParam[name] = paramList[0]
-    return pyName
-
-
-def loadFromDisk(fileName):
-    name = fileName.split('/')[-1].split('.')[0]
-    spList = gParam['SpiderList']
-    if name not in spList:
-        sp = SourceFileLoader(name, fileName).load_module().Spider()
-        spList[name] = sp
-    return spList[name]
-
-
 def str2json(content):
     return json.loads(content)
 
 
-gParam = {
-    "SpiderList": {},
-    "SpiderPath": {},
-    # "SpiderParam": {}
-}
-
-
 def getDependence(ru):
-    result = ru.getDependence()
-    return result
-
-
-def getName(ru):
-    result = ru.getName()
-    return result
+    return ru.getDependence()
 
 
 def init(ru, extend):
-    spoList = []
-    spList = gParam['SpiderList']
-    sPath = gParam['SpiderPath']
-    # sParam = gParam['SpiderParam']
-    for key in ru.getDependence():
-        sp = None
-        if key in spList.keys():
-            sp = spList[key]
-        elif key in sPath.keys():
-            sp = loadFromDisk(sPath[key])
-        if sp != None:
-            # sp.setExtendInfo(sParam[key])
-            spoList.append(sp)
     try:
         ru.setExtendInfo(extend)
     except AttributeError:
@@ -118,26 +74,22 @@ def init(ru, extend):
 
 def homeContent(ru, filter):
     result = ru.homeContent(filter)
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def homeVideoContent(ru):
     result = ru.homeVideoContent()
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def categoryContent(ru, tid, pg, filter, extend):
     result = ru.categoryContent(tid, pg, filter, str2json(extend))
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def detailContent(ru, array):
     result = ru.detailContent(str2json(array))
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def playerContent(vod, flag, id, vipFlags):
@@ -166,8 +118,8 @@ def playerContent(vod, flag, id, vipFlags):
         adRemove = player_dict['adRemove']
         del player_dict['adRemove']
         player_dict['url'] = proxy_url + '&url=' + player_dict['url'] + f'&adRemove={quote(adRemove)}&name=1.m3u8'
-    formatJo = json.dumps(player_dict, ensure_ascii=False)
-    return formatJo
+    return json.dumps(player_dict, ensure_ascii=False)
+
 
 def searchContent(ru, key, quick, pg="1"):
     result = None
@@ -175,40 +127,35 @@ def searchContent(ru, key, quick, pg="1"):
         result = ru.searchContent(key, quick, pg)
     except TypeError as e:
         result = ru.searchContent(key, quick)
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def searchContentPage(ru, key, quick, pg="1"):
     result = ru.searchContentPage(key, quick, pg)
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def liveContent(ru, url):
-    result = ru.liveContent(url)
-    return result
+    return ru.liveContent(url)
 
 
 def localProxy(ru, param):
-    result = ru.localProxy(str2json(param))
-    return result
-
+    return ru.localProxy(str2json(param))
 
 
 def action(ru, action, value=None):
     result = ru.action(action, value)
-    formatJo = json.dumps(result, ensure_ascii=False)
-    return formatJo
+    return json.dumps(result, ensure_ascii=False)
 
 
 def destroy(ru):
-    ru.destroy()
-
-
-def run():
-    pass
-
-
-if __name__ == '__main__':
-    run()
+    try:
+        ru.destroy()
+    except Exception:
+        pass
+    # 关闭源脚本的独立命名空间，回收模块与磁盘缓存
+    try:
+        ru.runtime.close()
+        sys.stderr.write('pyspider: runtime closed\n')
+    except Exception:
+        pass
