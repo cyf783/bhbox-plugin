@@ -195,7 +195,10 @@ def localProxy(ru, param):
 
 
 def action(ru, action, value=None):
-    result = ru.action(action, value)
+    # 源有两种签名：action(self, action)（FM/小霸王派）与
+    # action(self, action, value=None)（drpy ST4 派）。value 为空时必须
+    # 单参调用，否则给两参签名源传 None 报 TypeError（3 个位置参数）。
+    result = ru.action(action) if value is None else ru.action(action, value)
     return json.dumps(result, ensure_ascii=False)
 
 
