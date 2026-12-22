@@ -1718,14 +1718,6 @@ public final class T4Actions {
         return null;
     }
 
-    private static String headerOf(Map<String, String> headers, String canonical) {
-        if (headers == null) return null;
-        for (Map.Entry<String, String> e : headers.entrySet()) {
-            if (canonical.equals(canonicalPicHeader(e.getKey()))) return e.getValue();
-        }
-        return null;
-    }
-
     /**
      * 懒加载漫画站补图：SSR 往往只渲染首屏几张 &lt;img data-src&gt;，完整图列表以
      * window.__NUXT__ / __NEXT_DATA__ 之类内嵌数据留在页面脚本里（URL 常被写成 \u002F 转义）。
@@ -1792,12 +1784,27 @@ public final class T4Actions {
      * 漫画源不可读；Mobile 壳已有 pics:// 消费链路，此处按书源类型分发。
      * - 图片提取：&lt;img src&gt; 优先，退裸 URL 行；相对地址对章节 URL 绝对化，HTML 实体解码；
      * - src 支持 legado 的 "URL,{options}" 尾巴：URL 段只留纯地址，options.headers 并入响应头，
-     *   宿主会给每张图追加 @Cookie/@Referer/@User-Agent；各图头不一致时给差异图单独加后缀；
+     *   宿主会给每张图追加 @Cookie/@Referer/@User-Agent；各图头不一致时给差异图单独加
+     *   @Headers=<URL 编码后的 JSON>（任意键，Cloudflare 类图床必需）；
      * - 懒加载站点：DOM 图片偏少时从原始页面 HTML 的内嵌数据补图（见 collectEmbeddedImages）；
      * - 提取为空（正文是文字说明/错误信息）→ 落 novelResponse 原行为。
      */
     private static Map<String, Object> comicResponse(Map<String, Object> ctx, String content,
                                                      String rawHtml) {
+        // 书源正文规则直接产出 pics:// 时原样透传（宿主已有 @Headers/@Cookie/@Referer/@User-Agent
+        // 后缀解析；再走一遍 <img> 提取会把 pics:// 当普通文本，最终落 novel:// 出不了图）
+        if (content != null && content.trim().startsWith("pics://")) {
+            LinkedHashMap<String, Object> pass = new LinkedHashMap<>();
+            pass.put("url", content.trim());
+            pass.put("parse", 0);
+            pass.put("jx", 0);
+            pass.put("flag", "漫画");
+            Map<String, String> srcHeaders = JsExtensions.parseSourceHeaders(ctx.get("source"), ctx);
+            if (srcHeaders != null && !srcHeaders.isEmpty()) {
+                pass.put("header", new LinkedHashMap<>(srcHeaders));
+            }
+            return pass;
+        }
         List<String> urls = new ArrayList<>();
         List<Map<String, String>> imgHeaders = new ArrayList<>();
         Map<String, Map<String, String>> optCache = new LinkedHashMap<>();
@@ -1865,15 +1872,13 @@ public final class T4Actions {
             if (i > 0) pic.append("&&");
             pic.append(urls.get(i));
             Map<String, String> h = imgHeaders.get(i);
-            if (!allSame && h != null) {
-                for (Map.Entry<String, String> e : h.entrySet()) {
-                    String canon = canonicalPicHeader(e.getKey());
-                    String own = e.getValue();
-                    if (canon == null || own == null || own.equals(headerOf(baseline, canon))) continue;
-                    // GlideHelper 以 '@' 切分后缀，值里带 @/换行会被截断，跳过让响应级头兜底
-                    if (own.indexOf('@') >= 0 || own.indexOf('\n') >= 0 || own.indexOf('\r') >= 0) continue;
-                    pic.append('@').append(canon).append('=').append(own);
-                }
+            if (!allSame && h != null && !h.isEmpty()) {
+                // 全量头走单图 @Headers=：宿主 AbstractC1654#m4237 优先解析该后缀
+                // （URLDecoder 后 Json.valid 才采用），只有 @Cookie/@Referer/@User-Agent
+                // 三键时与旧写法等价。@Key=value 三键覆盖不了的场景（Cloudflare 图床按
+                // sec-ch-ua / sec-fetch-* 等指纹放行）必须靠它。
+                // 值整体 URL 编码：GlideHelper 以 '@' 切分后缀，头里含 '@'/换行会截断。
+                pic.append("@Headers=").append(percentEncode(GSON.toJson(h)));
             }
         }
         LinkedHashMap<String, Object> out = new LinkedHashMap<>();
