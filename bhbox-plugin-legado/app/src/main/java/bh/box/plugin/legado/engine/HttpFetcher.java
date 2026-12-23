@@ -116,8 +116,8 @@ public final class HttpFetcher {
      * @param method  GET/POST/...，空缺省 GET（对齐 node method 缺省）
      * @param headers 请求头（可空；node 侧 options.headers 与 opts.headers 合并后传入）
      * @param body    请求体（可空；非空时按 utf-8 字符串发送，对齐 node fetch 字符串 body 语义）
-     * @param charset 响应解码字符集（可空；空则按响应头 Content-Type 的 charset，再退 utf-8，
-     *                对齐 http.js#fetchText 的三级回退）
+     * @param charset 响应解码字符集（可空；空则按响应头 Content-Type 的 charset，再嗅探 meta 声明，
+     *                最后退 utf-8）
      * @return HttpResult（含重定向后 finalUrl）
      * @throws RuntimeException 网络失败，或 非 2xx 且响应体为空（对齐 http.js#fetchText）
      */
@@ -276,13 +276,35 @@ public final class HttpFetcher {
         return m.find() ? m.group(1) : null;
     }
 
-    /** 对齐 http.js#decodeBuffer：按字符集解码，未知/失败回退 utf-8 */
+    /** HTML meta 嗅探：&lt;meta charset="gbk"&gt; / http-equiv content="...charset=gbk"。meta 标签为 ASCII，任意单字节编码下字节序列一致 */
+    private static final Pattern CHARSET_IN_BODY = Pattern.compile("charset\\s*=\\s*[\"']?\\s*([\\w-]+)", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 对齐 legado ResponseCoder：响应头未声明 charset 时从正文开头嗅探 meta 声明。
+     * GBK 站点常只在 &lt;meta charset="gbk"&gt; 声明编码，只看响应头会按 UTF-8 解出乱码。
+     */
+    private static String sniffCharset(byte[] buf) {
+        if (buf == null || buf.length == 0) return null;
+        String head = new String(buf, 0, Math.min(buf.length, 4096), StandardCharsets.ISO_8859_1);
+        Matcher m = CHARSET_IN_BODY.matcher(head);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** 按字符集解码：显式 charset → 响应头 charset → meta 嗅探 → utf-8 兜底 */
     private static String decodeBuffer(byte[] buf, String charset) {
         if (charset != null && !charset.isEmpty()) {
             try {
                 return stripBom(new String(buf, Charset.forName(charset.toLowerCase(Locale.ROOT))));
             } catch (Exception e) {
                 Log.w(TAG, "charset " + charset + " unsupported, fallback utf-8");
+            }
+        }
+        String sniffed = sniffCharset(buf);
+        if (sniffed != null) {
+            try {
+                return stripBom(new String(buf, Charset.forName(sniffed.toLowerCase(Locale.ROOT))));
+            } catch (Exception e) {
+                Log.w(TAG, "charset " + sniffed + " (sniffed) unsupported, fallback utf-8");
             }
         }
         return stripBom(new String(buf, StandardCharsets.UTF_8));
