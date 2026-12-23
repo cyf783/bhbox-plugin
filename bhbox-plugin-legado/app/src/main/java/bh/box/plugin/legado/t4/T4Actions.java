@@ -583,10 +583,12 @@ public final class T4Actions {
             return emptyList(pg, e.getMessage());
         }
 
-        // ruleExplore 缺省整体回退 ruleSearch（列表与字段规则须同源，否则字段全空）
+        // ruleExplore 缺省整体回退 ruleSearch（列表与字段规则须同源，否则字段全空）。
+        // 判定用非空 bookList：部分源 ruleExplore 的 key 全在但值全空串（Gson 解析后
+        // bookList=""），非 null 判断不触发回退，导致整包成单条目、字段全空（未知书名）
         Map<String, Object> ruleExplore = mapOrEmpty(SourceManager.mapGet(source, "ruleExplore"));
         Map<String, Object> rule = (!ruleExplore.isEmpty()
-                && (ruleExplore.get("bookList") != null || ruleExplore.get("name") != null))
+                && !strOrEmpty(ruleExplore.get("bookList")).trim().isEmpty())
                 ? ruleExplore : mapOrEmpty(SourceManager.mapGet(source, "ruleSearch"));
         Map<String, Object> pre = parseRulePrefix(strOrEmpty(rule.get("bookList")));
         String listRule = String.valueOf(pre.get("rule"));
