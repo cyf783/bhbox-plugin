@@ -2,8 +2,10 @@ package com.github.tvbox.quickjs.crawler;
 
 import android.content.Context;
 import android.util.Base64;
+import com.github.catvod.Init;
 import com.github.catvod.Runtime;
 import com.github.catvod.utils.LOG;
+import com.github.catvod.utils.Util;
 import com.github.catvod.net.Net;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.UriUtil;
@@ -25,7 +27,11 @@ import com.whl.quickjs.wrapper.QuickJSContext;
 import org.json.JSONArray;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -52,6 +58,8 @@ public class JsSpider extends com.github.catvod.crawler.Spider {
     private boolean drpy3;
     /** drpy3 引擎模式下 ext 已被消费为站源，init 不再透传 */
     private boolean drpy3ext;
+    /** drpy3 store 最近一次落盘内容（内容不变不重写文件） */
+    private volatile String storeCache;
 
     public JsSpider(String key, String api, String ext) throws Exception {
         this.executor = Executors.newSingleThreadExecutor();
@@ -77,7 +85,17 @@ public class JsSpider extends com.github.catvod.crawler.Spider {
         if (jsObject == null)
             throw new Exception("[spider] 引擎未就绪(" + func + "): key=" + key + " api=" + api);
         //return executor.submit((Function.call(jsObject, func, args))).get();
-        return CompletableFuture.supplyAsync(() -> Async.run(jsObject, func, args), executor).join().get();
+        Object result;
+        try {
+            result = CompletableFuture.supplyAsync(() -> Async.run(jsObject, func, args), executor).join().get();
+        } finally {
+            // drpy3：每次调用后把 bundle 内存 store 落盘（设备号等身份信息跨重启存活，
+            // v5 签名只认「注册过一段时间」的设备，store 不持久化则每次冷启动都从零开始）。
+            // 放 finally：调用抛错但 rotateDevice 等已变更 store 时同样落盘，
+            // 避免注册成功却因后续失败而白丢失（注册有 DEV_ROTATE_GAP 冷却）
+            if (drpy3) persistDrpy3Store();
+        }
+        return result;
     }
 
     @Override
@@ -299,6 +317,7 @@ public class JsSpider extends com.github.catvod.crawler.Spider {
         ctx.evaluateModule(JsLibAsset.read("js/lib/drpy3-shim.js"), "assets://js/lib/drpy3-shim.js");
         LOG.e("Drpy3", "adapter 求值");
         ctx.evaluateModule(JsLibAsset.read("js/lib/drpy3-adapter.js"), "assets://js/lib/drpy3-adapter.js");
+        restoreDrpy3Store();
         LOG.e("Drpy3", "bootstrap 源码");
         Drpy3Host.setSource(source);
         Async.run((JSObject) ctx.getGlobalObject(), "__drpy3bootstrap", content, key, source).get();
@@ -306,6 +325,72 @@ public class JsSpider extends com.github.catvod.crawler.Spider {
         if (jsObject == null)
             throw new Exception("[drpy3] __JS_SPIDER__ 未挂载(bootstrap 已过): " + source);
         LOG.e("Drpy3", "装载完成");
+    }
+
+    // ═══ drpy3 store 持久化（bundle 自带 drpy3StoreExport/Import，宿主负责落盘/恢复） ═══
+
+    /** store 落盘文件：按源 key 隔离，多 drpy3 源互不覆盖 */
+    private File storeFile() {
+        return new File(Init.context().getFilesDir(), "drpy3_store_" + Util.md5(key) + ".json");
+    }
+
+    /** bootstrap 前恢复上次的 store 内容（当前已在 QuickJS 线程，可直接 Async.run） */
+    private void restoreDrpy3Store() {
+        try {
+            File file = storeFile();
+            LOG.e("Drpy3", "store 恢复: " + file.getAbsolutePath() + " exists=" + file.exists());
+            if (!file.exists()) return;
+            FileInputStream in = new FileInputStream(file);
+            byte[] buf = new byte[(int) file.length()];
+            int total = 0;
+            while (total < buf.length) {
+                int read = in.read(buf, total, buf.length - total);
+                if (read < 0) break;
+                total += read;
+            }
+            in.close();
+            String dump = new String(buf, 0, total, StandardCharsets.UTF_8);
+            if (dump.trim().isEmpty()) return;
+            Async.run((JSObject) ctx.getGlobalObject(), "__drpy3StoreImport", dump).get();
+            storeCache = dump;
+            LOG.i("Drpy3", "store 已恢复: key=" + key + " bytes=" + total);
+        } catch (Throwable e) {
+            LOG.e("Drpy3", "store 恢复失败: " + e);
+        }
+    }
+
+    /** 每次调用后异步导出 store 并落盘：不阻塞调用返回，导出/写盘在 QuickJS 线程串行执行 */
+    private void persistDrpy3Store() {
+        try {
+            submit(() -> {
+                try {
+                    Object out = Async.run((JSObject) ctx.getGlobalObject(), "__drpy3StoreExport").get();
+                    if (out instanceof String) {
+                        String dump = (String) out;
+                        if (!dump.isEmpty() && !"{}".equals(dump) && !dump.equals(storeCache)) {
+                            storeCache = dump;
+                            writeStoreFile(dump);
+                        }
+                    }
+                } catch (Throwable e) {
+                    LOG.e("Drpy3", "store 落盘失败: " + e);
+                }
+                return null;
+            });
+        } catch (Throwable e) {
+            LOG.e("Drpy3", "store 落盘任务提交失败: " + e);
+        }
+    }
+
+    /** tmp + rename 原子落盘 */
+    private void writeStoreFile(String dump) throws IOException {
+        File file = storeFile();
+        File tmp = new File(file.getAbsolutePath() + ".tmp");
+        FileOutputStream fos = new FileOutputStream(tmp);
+        fos.write(dump.getBytes(StandardCharsets.UTF_8));
+        fos.close();
+        if (file.exists() && !file.delete()) throw new IOException("delete failed: " + file);
+        if (!tmp.renameTo(file)) throw new IOException("rename failed: " + tmp);
     }
 
     private JSObject cfg(String ext) {

@@ -99,6 +99,8 @@ public class Connect {
         if (req.getData() != null && "form".equals(req.getPostType())) return getFormBody(req);
         if (req.getData() != null && "form-data".equals(req.getPostType())) return getFormDataBody(req);
         if (req.getData() != null && "raw".equals(req.getPostType())) return getRawBody(req);
+        // drpy3 垫片透传的二进制 body：base64 解码后按原始字节发送（String 走 UTF-8 会损坏 >0x7F 字节）
+        if (req.getBodyB64() != null) return RequestBody.create(Base64.decode(req.getBodyB64(), Base64.NO_WRAP), contentType != null ? MediaType.get(contentType) : null);
         if (req.getBody() != null && contentType != null) return RequestBody.create(req.getBody(), MediaType.get(contentType));
         return RequestBody.create("", null);
     }

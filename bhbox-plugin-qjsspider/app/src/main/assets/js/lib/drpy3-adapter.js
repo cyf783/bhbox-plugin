@@ -40,6 +40,10 @@ globalThis.__drpy3bootstrap = async (code, key, path) => {
     return parse(await D3.drpy3Load(String(code), String(key), path ? String(path) : '', '', ''));
 };
 
+// store 持久化钩子（宿主在 bootstrap 前调用 Import、每次调用后调用 Export 落盘）
+globalThis.__drpy3StoreExport = () => D3.drpy3StoreExport();
+globalThis.__drpy3StoreImport = (json) => D3.drpy3StoreImport(json);
+
 globalThis.__JS_SPIDER__ = {
     async init(extend) {
         await call('init', [extend === undefined ? null : extend]);

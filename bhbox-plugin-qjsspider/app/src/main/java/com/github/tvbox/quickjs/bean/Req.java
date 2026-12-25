@@ -26,6 +26,9 @@ public class Req {
     private String method;
     @SerializedName("body")
     private String body;
+    /** 二进制 body（base64）：drpy3 源的 latin1 字节串经垫片转 base64 透传，避免 UTF-8 编码损坏 */
+    @SerializedName("bodyB64")
+    private String bodyB64;
     @SerializedName("data")
     private JsonElement data;
     @SerializedName("headers")
@@ -59,6 +62,10 @@ public class Req {
 
     public String getBody() {
         return body;
+    }
+
+    public String getBodyB64() {
+        return bodyB64;
     }
 
     public JsonElement getData() {

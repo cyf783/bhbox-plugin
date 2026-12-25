@@ -517,6 +517,27 @@ globalThis.fjs = {
             // drpyS 语义：1=Uint8Array（经 Java buffer=2 base64 中转），2=base64 字符串原样，其余=文本
             const wantBytes = o.buffer === 1;
             const opts = Object.assign({}, o, { buffer: wantBytes || o.buffer === 2 ? 2 : 0 });
+            // body 字节透传：源码侧 httpReq 把二进制 body 经 latin1Body 转成单字节字符串
+            //（字节值=字符码，即 fjs 系壳的约定：string body 就是 latin1 字节串，参考
+            // drpy-node Buffer.from(body,'latin1')）。宿主按 UTF-8 编码 String 会损坏
+            // >0x7F 的字节（设备注册等二进制 POST 必坏），故统一转 base64 交 Java 解码
+            // 为原始字节发送。歧义区（仅 0x80-0xFF 码位的真拉丁文本）按生态约定走
+            // latin1——与源文件所适配的参考壳行为一致，不视为回归；含 >0xFF 码位的真
+            // 文本（中文等）按 UTF-8 编码（对齐 axios 语义）。
+            if (typeof opts.body === 'string') {
+                let ascii = true;
+                for (let i = 0; i < opts.body.length; i++) {
+                    if (opts.body.charCodeAt(i) > 0xff) { ascii = false; break; }
+                }
+                if (ascii) {
+                    const bin = new Uint8Array(opts.body.length);
+                    for (let i = 0; i < opts.body.length; i++) bin[i] = opts.body.charCodeAt(i) & 0xff;
+                    opts.bodyB64 = b64Encode(bin);
+                } else {
+                    opts.bodyB64 = b64Encode(utf8Encode(opts.body));
+                }
+                delete opts.body;
+            }
             const res = JSON.parse(__drpy3host.req(String(msg.url), JSON.stringify(opts)));
             if (wantBytes && typeof res.content === 'string') {
                 res.content = typeof Uint8Array.fromBase64 === 'function'
